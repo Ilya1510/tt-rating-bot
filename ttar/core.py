@@ -261,6 +261,8 @@ class Store:
         if self.setting('configured') != 'true':
             raise ValueError('Модель рейтинга ещё не настроена')
         proposal = json.loads(p['proposal'])
+        if not proposal:
+            raise ValueError('На фото нет распознанных партий для подтверждения.')
         vote = self.db.execute('INSERT OR IGNORE INTO confirm_votes VALUES (?,?,?,?)', (pid, revision, actor, time.time()))
         if vote.rowcount:
             self.log(actor, 'confirm_vote', str(pid), None, {'revision': revision, 'votes': self.vote_count(pid, revision)})

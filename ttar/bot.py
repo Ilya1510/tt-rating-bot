@@ -50,6 +50,8 @@ def draft_footer(store, pid):
     if photo['status'] == 'cancelled':
         return 'Фотография отменена. Партии не учитываются.', stats_button(store)
     games = json.loads(photo['proposal'])
+    if not games and photo['status'] == 'draft':
+        return 'Завершённых партий на фото не нашёл.', stats_button(store)
     votes = store.vote_count(pid)
     buttons = [[{'text': f'Подтвердить · {votes}/2',
                  'callback_data': f"confirm:{pid}:{photo['revision']}"}]]
@@ -61,8 +63,6 @@ def draft_footer(store, pid):
         text = f'Подтвердили: {votes}/2.\nЕсли всё верно, нажми «Подтвердить» ниже. Нужны 2 разных участника.'
         if games:
             text += '\nElo рассчитан предварительно; будет учтён после подтверждения.'
-        if not games:
-            text = 'Завершённых партий на фото не нашёл.\n\n' + text
     summary = elo_summary(store, pid)
     if summary:
         text += '\n\n' + summary
@@ -178,7 +178,7 @@ def card_update(store, card):
     if photo['status'] == 'cancelled':
         text, keyboard = draft_footer(store, card['photo_id'])
     elif photo['revision'] != card['revision']:
-        text, keyboard = 'Список обновлён. Подтверди последний ответ бота.', stats_button(store)
+        text, keyboard = 'Список обновлён. Посмотри последний ответ бота.', stats_button(store)
     else:
         pages, keyboard = draft_pages(store, card['photo_id'])
         if card['kind'] == 'text':

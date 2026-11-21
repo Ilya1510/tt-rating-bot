@@ -226,7 +226,7 @@ def test_ocr_notes_do_not_hide_button_or_block_confirming_visible_games(store, o
     assert draft_footer(store,pid)[1]['inline_keyboard'][0][0]['text']=='Подтвердить · 2/2'
 
 
-def test_empty_draft_has_button_and_confirmation_does_not_change_history(store):
+def test_empty_draft_cannot_be_confirmed_and_does_not_change_history(store):
     recorded=photo(store)
     approve(store,recorded,1)
     ratings_before=[tuple(row) for row in store.db.execute('SELECT * FROM ratings ORDER BY player_id')]
@@ -234,11 +234,14 @@ def test_empty_draft_has_button_and_confirmation_does_not_change_history(store):
     data['blocks']=[]
     data['ambiguities']=['Нет читаемого счёта']
     pid=photo(store,unique='empty',data=data)
-    _,keyboard=draft_pages(store,pid)
-    assert keyboard['inline_keyboard'][0][0]['text']=='Подтвердить · 0/2'
-    assert not store.confirm(pid,1,42,True)
-    assert store.confirm(pid,1,43,True)
-    assert store.photo(pid)['status']=='confirmed'
+    pages,keyboard=draft_pages(store,pid)
+    assert pages == ['Завершённых партий на фото не нашёл.']
+    assert all(not button['callback_data'].startswith('confirm:') for row in keyboard['inline_keyboard'] for button in row)
+    for actor in (42, 43):
+        with pytest.raises(ValueError, match='нет распознанных партий'):
+            store.confirm(pid,1,actor,True)
+    assert store.vote_count(pid) == 0
+    assert store.photo(pid)['status']=='draft'
     assert store.db.execute('SELECT count(*) FROM games').fetchone()[0]==1
     assert [tuple(row) for row in store.db.execute('SELECT * FROM ratings ORDER BY player_id')]==ratings_before
 
