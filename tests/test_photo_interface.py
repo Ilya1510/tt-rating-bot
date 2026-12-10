@@ -178,3 +178,21 @@ def test_photo_elo_summary_only_includes_current_photo_once(store):
         assert 'за все фото' not in '\n'.join(pages)
         store.amend(1, 42, True)
         assert elo_summary(store, second) == plain
+
+
+def test_photo_automatically_sends_preview_graphs_without_confirming(store):
+    fake = FakeTelegram()
+    message = {'chat': {'id': -123}, 'from': {'id': 42}, 'message_id': 10, 'date': 100,
+               'photo': [{'file_id': 'f', 'file_unique_id': 'new', 'width': 10, 'height': 10}]}
+    store.ingest({'update_id': 123, 'message': message})
+    bot = Bot(store, fake, lambda _: raw(), -123)
+    job = store.claim()
+    bot.handle(job)
+    bot.handle(job)
+    rows = store.db.execute('SELECT method, payload FROM outbox ORDER BY id').fetchall()
+    graphs = [json.loads(row['payload']) for row in rows if row['method'] == 'sendMediaGroup']
+    assert len(graphs) == 1 and len(graphs[0]['media']) == 3
+    assert 'Предварительные' in graphs[0]['media'][0]['caption']
+    assert [row['method'] for row in rows].index('sendMessage') < [row['method'] for row in rows].index('sendMediaGroup')
+    assert store.db.execute('SELECT count(*) FROM games').fetchone()[0] == 0
+    assert store.db.execute('SELECT status FROM photos').fetchone()[0] == 'draft'

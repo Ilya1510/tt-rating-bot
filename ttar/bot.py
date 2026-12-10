@@ -359,6 +359,7 @@ class Bot:
                                                        message['date'], actor, raw, pixel_digest)
                     self.store.update_cards(pid, f"refresh:{job['id']}")
                     queue_draft(self.store, pid, f"reply:{job['id']}")
+                    self.queue_graphs(f"photo:{job['id']}", pid)
                     response = None
                 else:
                     response, keyboard = self.command(command, text, actor, member, f"command:{job['id']}")
@@ -380,6 +381,47 @@ class Bot:
                 self.store.send(key, 'sendMessage', payload)
             self.store.db.execute("UPDATE jobs SET status='done',last_error=NULL WHERE id=?", (job['id'],))
 
+    def queue_graphs(self, key, photo_id=None):
+        import base64
+        from .elo_graph import daily_history, game_history, render_graph, session_history
+
+        photo = self.store.photo(photo_id) if photo_id is not None else None
+        preview = photo is not None and photo['status'] == 'draft'
+        if photo is not None and photo['status'] == 'cancelled':
+            return False
+        if preview and not json.loads(photo['proposal']):
+            return False
+        # Include the draft only while calculating the graphs; confirmation remains
+        # the sole way to persist games and change ratings.
+        self.store.db.execute('SAVEPOINT graph_preview')
+        try:
+            if preview:
+                for ordinal, (a, b, sa, sb) in enumerate(json.loads(photo['proposal'])):
+                    self.store.db.execute(
+                        'INSERT INTO games(photo_id,ordinal,occurred_at,a,b,score_a,score_b) VALUES (?,?,?,?,?,?,?)',
+                        (photo_id, ordinal, photo['occurred_at'], a, b, sa, sb))
+            history = daily_history(self.store, ROSTER)
+            if not history:
+                return False
+            recent, players, is_today = session_history(self.store, ROSTER)
+            images = [
+                render_graph(history),
+                render_graph(game_history(self.store, ROSTER), by_game=True),
+                render_graph(recent, by_game=True, players=players, all_points=True,
+                             title='Elo / today' if is_today else 'Elo / last photo'),
+            ]
+        finally:
+            self.store.db.execute('ROLLBACK TO graph_preview')
+            self.store.db.execute('RELEASE graph_preview')
+        media = [{'type': 'photo', 'photo_base64': base64.b64encode(image).decode()}
+                 for image in images]
+        if preview:
+            media[0]['caption'] = 'Предварительные графики: партии с фото ещё не подтверждены.'
+        self.store.send(key + ':graph', 'sendMediaGroup', {
+            'chat_id': self.allowed_chat, 'media': media,
+        })
+        return True
+
     def command(self, command, text, actor, member, key='command'):
         if command in OWNER_COMMANDS:
             return enqueue_operation(self.store, command, text, actor, self.allowed_chat, key)
@@ -391,25 +433,10 @@ class Bot:
         if command == '/stat':
             return statistics(self.store, parse_window(args, int(self.store.setting('stats_window'))))
         if command in ('/elo_graph', '/graph'):
-            import base64
-            from .elo_graph import daily_history, game_history, render_graph, session_history
             if args:
                 raise ValueError('Используй /elo_graph без аргументов')
-            history = daily_history(self.store, ROSTER)
-            if not history:
+            if not self.queue_graphs(key):
                 return 'Пока нет подтверждённых партий для графика Эло.', None
-            recent, players, is_today = session_history(self.store, ROSTER)
-            images = [
-                render_graph(history),
-                render_graph(game_history(self.store, ROSTER), by_game=True),
-                render_graph(recent, by_game=True, players=players, all_points=True,
-                             title='Elo / today' if is_today else 'Elo / last photo'),
-            ]
-            self.store.send(key + ':graph', 'sendMediaGroup', {
-                'chat_id': self.allowed_chat,
-                'media': [{'type': 'photo', 'photo_base64': base64.b64encode(image).decode()}
-                          for image in images],
-            })
             return None, None
         if command == '/elo_chase':
             return elo_chase(self.store)
